@@ -1,46 +1,83 @@
 # dsh-mcp-async
 
-把一个 MCP 服务器（streamable-http）的工具桥接进 DSH，并把白名单中的长耗时工具放进 DSH 后台任务执行：调用立刻返回一个 job id，任务在后台跑，完成后由 `dsh-tool-jobs` 在会话内送达结果（agent 忙则注入下一步、闲则唤醒）。
+English | [中文](README.zh.md)
 
-## 三种策略
+Bridge a sessionful [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server into DeepSeek Harness (DSH) so that chosen long-running tools do not block the agent turn. Their results are delivered in-session as DSH background jobs.
 
-| `async.tools` 里没列出 | `strategy: background` | `strategy: notification` |
-|---|---|---|
-| 同步调用，直接返回结果 | 同步 `tools/call` 放进后台 job，完成即送达 | `tools/call` 秒回受理，等服务器稍后推通知后送达 |
+## Install
 
-## 配置
+From the DSH plugin market, search for **Async MCP bridge** and install it.
 
-```yaml
-- insert:
-    - id: mcp-async
-      name: '@local/dsh-mcp-async'
-      config:
-        serverName: demo                 # 公开名 mcp__<serverName>__<tool> 的命名空间
-        url: http://127.0.0.1:4399/mcp   # MCP 端点（需会话型 streamable-http，见下）
-        headers: {}
-        toolCallTimeoutMs: 60000         # 同步工具 / 拿 ack 的单次调用超时
-        reconnect:
-          enabled: true                  # 断线自动重连
-          maxAttempts: 0                 # 0 = 不设上限
-          baseDelayMs: 1000              # 退避基数
-          maxDelayMs: 30000              # 退避上限
-        async:
-          outputLimitBytes: 2048         # 完成通知/结果内联字节上限
-          notification:
-            method: notifications/mcp-async/result   # 服务端推完成的方法名
-            completionTimeoutMs: 1800000             # 等通知的最长时间
-          tools:
-            long_task:
-              strategy: background
-              callTimeoutMs: 1800000
-            train:
-              strategy: notification
-              completionTimeoutMs: 60000
+Or from a shell:
+
+```sh
+dsh plugin --profile web add dsh-mcp-async
+# GitHub-only fallback:
+dsh plugin --profile web add github:MoonTTMM/dsh-mcp-async
 ```
 
-## 标准完成协议（strategy: notification）
+Replace `web` with the profile that runs DSH. The bundle inserts one plugin row, `mcp-async`.
 
-**1. `tools/call` 的受理响应（ack）**，`structuredContent` 必须含 `requestId`：
+## Configure
+
+The bundle ships with a default configuration that points at the [bundled fixture](#try-it-with-the-bundled-fixture). To use your own MCP server, override the `mcp-async` row in the profile's `cordis.patch.yml` (for `dsh web`, `~/.dsh/profiles/web/cordis.patch.yml`). A row override replaces `config` wholesale, so restate every field you need:
+
+```yaml
+- id: mcp-async
+  config:
+    serverName: demo                 # public tool namespace: mcp__<serverName>__<tool>
+    url: http://127.0.0.1:4399/mcp   # your Streamable-HTTP MCP endpoint
+    headers: {}                      # e.g. { Authorization: "Bearer ..." }
+    toolCallTimeoutMs: 60000         # sync calls and acknowledgement calls
+    reconnect:
+      enabled: true                  # reconnect after a lost connection
+      maxAttempts: 0                 # 0 = unlimited
+      baseDelayMs: 1000
+      maxDelayMs: 30000
+    async:
+      outputLimitBytes: 2048         # job output kept inline in the completion message
+      notification:
+        method: notifications/mcp-async/result
+        completionTimeoutMs: 1800000
+      tools:
+        long_task:
+          strategy: background
+          callTimeoutMs: 1800000
+        train:
+          strategy: notification
+          completionTimeoutMs: 60000
+```
+
+Restart DSH (or reload the plugin row) after editing the patch. Header values live in profile configuration; use a Loader `!!js` expression to read a secret from the environment instead of pasting it, for example `Authorization: !!js "'Bearer ' + process.env.MCP_TOKEN"`.
+
+## Three strategies per tool
+
+| `async.tools` entry | Server `_meta.async` | Behaviour |
+| --- | --- | --- |
+| absent | absent | Synchronous `tools/call`; the agent waits for the result. |
+| `strategy: background` | any | Calls the tool, starts a DSH background job, and returns the job id immediately. |
+| `strategy: notification` | any | Sends `tools/call`, returns a job id after the server acknowledges it, and settles the job when the server pushes the matching completion notification. |
+
+An entry in `async.tools` takes priority over the server's `_meta.async`. Servers can therefore declare per-tool async behaviour themselves:
+
+```json
+{
+  "name": "train",
+  "description": "Starts a training task.",
+  "inputSchema": { "type": "object", "properties": {} },
+  "_meta": { "async": { "strategy": "notification", "completionTimeoutMs": 600000 } }
+}
+```
+
+Tools are exposed as `mcp__<serverName>__<rawName>`. Characters outside `[A-Za-z0-9_-]` become `_`; names over 64 characters (or names that had to be rewritten) get a short stable hash suffix.
+
+In the background strategies, the model receives a job id and can read the result early with `job_output`; DSH also delivers a completed or failed job back into the session. Result content is projected to text: `text` and `resource_link` blocks are kept, while image, audio, and embedded resources appear as text placeholders.
+
+## Completion protocol for `strategy: notification`
+
+The server must run a sessionful Streamable-HTTP transport so that it can push notifications on the same session.
+
+**1. Acknowledgement returned by `tools/call`.** `structuredContent` must carry `requestId`:
 
 ```json
 {
@@ -49,35 +86,58 @@
 }
 ```
 
-**2. 服务端稍后推的完成通知**（方法名 `notifications/mcp-async/result`，可配）：
+**2. Completion pushed later by the server** under the configured method name:
 
 ```json
 {
   "requestId": "uuid",
   "status": "completed",
   "result": {
-    "content": [{ "type": "text", "text": "…" }],
+    "content": [{ "type": "text", "text": "..." }],
     "structuredContent": {}
   }
 }
 ```
 
-- `status: "completed"` 时带 `result`（`result.content` 是 MCP content blocks，或 `result` 直接为字符串/JSON）。
-- `status: "failed"` 或 `"cancelled"` 时带 `error: { "message": "…" }`；`cancelled` 映射为 job `killed`。
-- `requestId` 把「原始调用」和「完成通知」关联起来。
+- `status: "completed"` carries `result`: MCP content blocks, a string, or another JSON value.
+- `status: "failed"` or `"cancelled"` carries `error: { "message": "..." }`; `cancelled` maps to a killed job.
+- `requestId` correlates the original call with its completion notification.
 
-## 重连与断线语义
+## Connection and reconnect behaviour
 
-- 断线时：所有正在等通知的 job 立即 settle `failed`（detail「connection lost」）。
-- 随后按退避重连；重连成功重新 `listTools` 并重新注册工具，公开名不变。
-- 断开期间的新调用报「server is disconnected」。
+- If the first connection fails, plugin activation still succeeds, a warning is logged, and the plugin retries in the background using the configured backoff. No tools are registered until a connection succeeds.
+- On a disconnect, every job waiting for a notification is settled as failed (detail `connection lost`). The plugin closes the transport, retries with backoff, and re-lists and re-registers tools after reconnecting; public tool names do not change.
+- Calls made while the server is disconnected fail with `mcp-async(<serverName>): server is disconnected`.
 
-## 当前范围（M2）
+## Try it with the bundled fixture
 
-- streamable-http 传输、文本结果、会话型通知、断线 fail-pending、退避重连。
-- 无 OAuth、无模板展开、无图片持久化。
+The repository includes a small sessionful MCP server that exposes `echo` (sync), `long_task` (background), and `train` (notification). The default plugin configuration already points at it on port 4399:
 
-## 依赖
+```sh
+cd examples/mock-server
+npm install
+npm start
+```
 
-- `@modelcontextprotocol/client@2.2.0`（运行时）。
-- DSH 内置 `ctx.tools`、`ctx.jobs` 与已挂载的 `dsh-tool-jobs`。
+With the plugin installed and DSH running, start the fixture (or restart DSH after it is up) and try the tools `mcp__demo__echo`, `mcp__demo__long_task`, and `mcp__demo__train`. The fixture's standalone protocol check runs with `npm test`.
+
+## Current scope and limitations
+
+- One sessionful Streamable-HTTP MCP server per plugin row.
+- Text results and the notification completion protocol above.
+- No stdio transport, no OAuth flow, and no MCP prompts or resources.
+- No template expansion for headers or URLs.
+- Requires a DSH host with the `tools`, `jobs`, and `dsh-tool-jobs` pieces; DSH 0.2.3-alpha.4 through 0.2.x is the declared range.
+
+## Development
+
+```sh
+node --check index.js
+cd examples/mock-server && npm install && npm test
+```
+
+The plugin's own end-to-end check can be done against the fixture: register a `background` tool and confirm its job completes, then register a `notification` tool and confirm it completes after the pushed notification.
+
+## License
+
+MIT

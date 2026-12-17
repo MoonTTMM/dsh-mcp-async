@@ -1,21 +1,52 @@
 {
-  "name": "@local/dsh-mcp-async",
+  "name": "dsh-mcp-async",
   "version": "0.3.0",
-  "private": true,
+  "description": "Bridges a sessionful Streamable-HTTP MCP server into DSH and runs chosen long-running tools as background jobs whose results are delivered in-session.",
+  "license": "MIT",
+  "author": "Man Shen <man.shen@tmirob.com>",
+  "homepage": "https://github.com/MoonTTMM/dsh-mcp-async#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MoonTTMM/dsh-mcp-async.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MoonTTMM/dsh-mcp-async/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "mcp",
+    "async",
+    "background-jobs"
+  ],
   "type": "module",
+  "main": "./index.js",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
-  "files": ["index.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md"
+  ],
   "engines": {
     "dsh": "^0.2.3-alpha.4"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.2.0"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }

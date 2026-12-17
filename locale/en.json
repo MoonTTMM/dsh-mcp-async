@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Async MCP bridge",
-    "description": "Connects an MCP server and runs whitelisted long-running tools as background jobs, delivering results in-session."
+    "description": "Bridges one sessionful Streamable-HTTP MCP server into DSH and registers its tools as mcp__<serverName>__<tool>. Tools chosen by the async.tools config (or the server's _meta.async) run as DSH background jobs and deliver results in-session. Configure serverName, url and async.tools in the profile's cordis.patch.yml."
   }
 }

@@ -27,6 +27,7 @@ const HASH_LENGTH = 12
 const DEFAULT_ASYNC_CALL_TIMEOUT_MS = 1800000
 const DEFAULT_COMPLETION_TIMEOUT_MS = 1800000
 const DEFAULT_NOTIFICATION_METHOD = 'notifications/mcp-async/result'
+const PLUGIN_VERSION = '0.3.0'
 
 /** Deterministic model-facing name `mcp__<serverName>__<rawName>` (v1 stable). */
 function publicToolName(serverName, rawName) {
@@ -301,6 +302,15 @@ export async function apply(ctx, config) {
   if (typeof config.url !== 'string' || config.url.length === 0) {
     throw new Error('mcp-async: url is required')
   }
+  let endpoint
+  try {
+    endpoint = new URL(config.url)
+  } catch {
+    throw new Error(`mcp-async: url is not a valid URL: ${config.url}`)
+  }
+  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') {
+    throw new Error(`mcp-async: url must use http or https: ${config.url}`)
+  }
   const headers = typeof config.headers === 'object' && config.headers !== null ? config.headers : {}
   const toolCallTimeoutMs = typeof config.toolCallTimeoutMs === 'number' && config.toolCallTimeoutMs > 0
     ? config.toolCallTimeoutMs
@@ -356,8 +366,8 @@ export async function apply(ctx, config) {
 
   const connectGeneration = async () => {
     if (disposed) return
-    const transport = new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers } })
-    const client = new Client({ name: 'dsh-mcp-async', version: '0.2.0' }, {
+    const transport = new StreamableHTTPClientTransport(endpoint, { requestInit: { headers } })
+    const client = new Client({ name: 'dsh-mcp-async', version: PLUGIN_VERSION }, {
       capabilities: {},
       versionNegotiation: { mode: 'auto' },
     })
@@ -371,23 +381,38 @@ export async function apply(ctx, config) {
       if (disposed || current?.client !== client) return
       onLost('connection closed')
     }
-    await client.connect(transport)
-    const listed = await client.listTools(undefined, { cacheMode: 'refresh' })
+    try {
+      await client.connect(transport)
+      const listed = await client.listTools(undefined, { cacheMode: 'refresh' })
+      if (disposed) {
+        await client.close().catch(() => {})
+        return
+      }
 
-    for (const dispose of disposers) dispose()
-    disposers = []
-    for (const tool of listed.tools) {
-      const spec = resolveAsyncSpec(asyncTools[tool.name]) ?? specFromMeta(tool)
-      const definition = spec === undefined
-        ? syncDefinition(getClient, tool, serverName, toolCallTimeoutMs)
-        : spec.strategy === 'notification'
-          ? notificationDefinition(ctx, getClient, pending, tool, serverName, spec, outputLimitBytes, completionTimeoutMs)
-          : backgroundDefinition(ctx, getClient, tool, serverName, spec, outputLimitBytes)
-      disposers.push(ctx.tools.register(definition))
+      for (const dispose of disposers) dispose()
+      disposers = []
+      try {
+        for (const tool of listed.tools) {
+          const spec = resolveAsyncSpec(asyncTools[tool.name]) ?? specFromMeta(tool)
+          const definition = spec === undefined
+            ? syncDefinition(getClient, tool, serverName, toolCallTimeoutMs)
+            : spec.strategy === 'notification'
+              ? notificationDefinition(ctx, getClient, pending, tool, serverName, spec, outputLimitBytes, completionTimeoutMs)
+              : backgroundDefinition(ctx, getClient, tool, serverName, spec, outputLimitBytes)
+          disposers.push(ctx.tools.register(definition))
+        }
+      } catch (error) {
+        for (const dispose of disposers) dispose()
+        disposers = []
+        throw error
+      }
+      current = { client }
+      reconnectAttempts = 0
+      ctx.logger.info(`mcp-async(${serverName}): connected and registered ${listed.tools.length} tool(s)`)
+    } catch (error) {
+      await client.close().catch(() => {})
+      throw error
     }
-    current = { client }
-    reconnectAttempts = 0
-    ctx.logger.info(`mcp-async(${serverName}): connected and registered ${listed.tools.length} tool(s)`)
   }
 
   const onLost = (reason) => {
@@ -402,7 +427,7 @@ export async function apply(ctx, config) {
   }
 
   const scheduleReconnect = () => {
-    if (disposed || !reconnectEnabled) return
+    if (disposed || !reconnectEnabled || reconnectTimer !== undefined) return
     if (reconnectMaxAttempts > 0 && reconnectAttempts >= reconnectMaxAttempts) {
       ctx.logger.warn(`mcp-async(${serverName}): reconnect budget exhausted; tools stay offline`)
       return
@@ -413,7 +438,7 @@ export async function apply(ctx, config) {
       reconnectTimer = undefined
       connectGeneration().catch((error) => {
         ctx.logger.warn(`mcp-async(${serverName}): reconnect failed: ${describeError(error)}`)
-        onLost(describeError(error))
+        scheduleReconnect()
       })
     }, delay)
   }
@@ -428,5 +453,13 @@ export async function apply(ctx, config) {
     current = undefined
   })
 
-  await connectGeneration()
+  try {
+    await connectGeneration()
+  } catch (error) {
+    ctx.logger.warn(
+      `mcp-async(${serverName}): could not connect to ${config.url}: ${describeError(error)}; `
+      + (reconnectEnabled ? 'retrying in the background' : 'reconnect is disabled'),
+    )
+    scheduleReconnect()
+  }
 }

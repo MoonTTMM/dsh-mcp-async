@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "异步 MCP 桥接",
-    "description": "连接 MCP 服务器，把白名单中的长耗时工具放进后台任务执行，结果在会话内送达。"
+    "description": "连接一套带会话的 Streamable-HTTP MCP 服务器，把它的工具注册为 mcp__<serverName>__<tool>。通过 async.tools 配置（或服务端 _meta.async）选中的工具会作为 DSH 后台任务运行，结果在会话内送达。在 profile 的 cordis.patch.yml 中配置 serverName、url 和 async.tools。"
   }
 }

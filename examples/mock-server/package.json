@@ -1,0 +1,16 @@
+{
+  "name": "dsh-mcp-async-fixture",
+  "private": true,
+  "type": "module",
+  "description": "Sessionful Streamable-HTTP MCP fixture for trying dsh-mcp-async.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test-notification.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.2.0",
+    "@modelcontextprotocol/node": "2.0.0",
+    "@modelcontextprotocol/server": "2.2.0",
+    "zod": "4.6.6"
+  }
+}
