@@ -1,0 +1,26 @@
+- insert:
+    - id: mcp-async
+      name: '@local/dsh-mcp-async'
+      config:
+        serverName: demo
+        url: http://127.0.0.1:8799/mcp
+        toolCallTimeoutMs: 60000
+        reconnect:
+          enabled: true
+          maxAttempts: 0
+          baseDelayMs: 1000
+          maxDelayMs: 30000
+        async:
+          outputLimitBytes: 2048
+          notification:
+            method: notifications/mcp-async/result
+            completionTimeoutMs: 1800000
+          # tools 现在是「可选覆盖」：未列出的工具会回退读取服务端下发的
+          # `_meta.async` 自动发现异步策略；此处显式列出则优先覆盖服务端。
+          tools:
+            long_task:
+              strategy: background
+              callTimeoutMs: 1800000
+            train:
+              strategy: notification
+              completionTimeoutMs: 60000

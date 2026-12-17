@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Async MCP bridge",
+    "description": "Connects an MCP server and runs whitelisted long-running tools as background jobs, delivering results in-session."
+  }
+}
