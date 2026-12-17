@@ -11,12 +11,10 @@ From the DSH plugin market, search for **Async MCP bridge** and install it.
 Or from a shell:
 
 ```sh
-dsh plugin --profile web add dsh-mcp-async
-# GitHub-only fallback:
 dsh plugin --profile web add github:MoonTTMM/dsh-mcp-async
 ```
 
-Replace `web` with the profile that runs DSH. The bundle inserts one plugin row, `mcp-async`.
+The package is currently distributed from GitHub; it is not published on npm yet. Replace `web` with the profile that runs DSH. The bundle inserts one plugin row, `mcp-async`.
 
 ## Configure
 

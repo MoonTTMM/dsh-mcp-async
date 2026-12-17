@@ -11,12 +11,10 @@
 或者在终端执行：
 
 ```sh
-dsh plugin --profile web add dsh-mcp-async
-# 仅从 GitHub 安装：
 dsh plugin --profile web add github:MoonTTMM/dsh-mcp-async
 ```
 
-把 `web` 换成实际运行 DSH 的 profile。这个 bundle 会插入一行插件，id 是 `mcp-async`。
+这个包目前只通过 GitHub 分发，尚未发布到 npm。请把 `web` 换成实际运行 DSH 的 profile。bundle 会插入一行插件，id 是 `mcp-async`。
 
 ## 配置
 
